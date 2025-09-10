@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Snake & Ladder — Fire Points Edition</title>
+<style>
+  :root{
+    --board-size: 600px; /* change to scale board */
+    --cell-size: calc(var(--board-size) / 10);
+  }
+  body { font-family: system-ui, -apple-system, Roboto, "Segoe UI", Arial; display:flex; gap:20px; padding:20px; }
+  .container { display:flex; gap:20px; align-items:flex-start; }
+  .board-wrap { position:relative; width:var(--board-size); }
+  .board {
+    width:100%; height:var(--board-size);
+    background-image: url('snake.jpg'); /* <-- put your snake & ladder board image here */
+    background-size: cover;
+    background-position: center;
+    border-radius:12px;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.18);
+    position:relative;
+    overflow:hidden;
+  }
+  /* grid overlay to compute positions (invisible by default) */
+  .grid { position:absolute; inset:0; display:grid; grid-template-columns:repeat(10,1fr); grid-template-rows:repeat(10,1fr); pointer-events:none; }
+  .cell { border:0; } /* debug: add border: 1px solid rgba(255,255,255,0.05) to show cells */
+  /* player tokens */
+  .token {
+    position:absolute;
+    width:calc(var(--cell-size) * 0.7);
+    height:calc(var(--cell-size) * 0.7);
+    transform:translate(-50%,-50%);
+    border-radius:50%;
+    display:flex; align-items:center; justify-content:center;
+    color:white; font-weight:bold; box-shadow:0 4px 10px rgba(0,0,0,0.35);
+  }
+  .p1 { background: linear-gradient(135deg,#FF6B6B,#FF3D3D); }
+  .p2 { background: linear-gradient(135deg,#4D9FEC,#2A7BE2); }
+  /* UI */
+  .panel { width:340px; }
+  .card { background:#fff; padding:16px; border-radius:10px; box-shadow:0 6px 18px rgba(0,0,0,0.08); margin-bottom:16px;}
+  .row { display:flex; gap:10px; align-items:center; margin-bottom:8px; }
+  button { padding:10px 14px; border-radius:8px; border: none; cursor:pointer; background:#111; color:white; }
+  .dice { width:72px; height:72px; display:flex; align-items:center; justify-content:center; font-size:28px; border-radius:10px; background:#fafafa; border:1px solid #eee; }
+  .log { max-height:200px; overflow:auto; background:#111; color:#fff; padding:10px; border-radius:8px; font-size:13px; }
+  .small { font-size:13px; color:#666; }
+  .score { display:flex; gap:10px; justify-content:space-between; margin-top:8px; }
+  .score .box { padding:8px;border-radius:8px;background:#f6f7fb; flex:1; text-align:center; }
+  .config { font-size:13px; color:#333; }
+  input[type=number] { width:80px; padding:6px; border-radius:6px; border:1px solid #ddd; }
+  .highlight { font-weight:700; color:#d9534f; }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="board-wrap">
+    <div id="board" class="board" role="img" aria-label="Snake and ladder board"></div>
+    <!-- invisible grid used to compute positions -->
+    <div id="grid" class="grid" aria-hidden="true"></div>
+    <!-- tokens -->
+    <div id="token1" class="token p1" style="left:0; top:100%;">1</div>
+    <div id="token2" class="token p2" style="left:calc(100% - 10px); top:100%;">2</div>
+  </div>
+
+  <div class="panel">
+    <div class="card">
+      <h3>Snake & Ladder — Fire Points</h3>
+      <div class="row">
+        <div id="dice" class="dice">—</div>
+        <div style="flex:1">
+          <button id="rollBtn">Roll Dice</button>
+          <button id="resetBtn" style="background:#666;margin-left:8px">Reset</button>
+        </div>
+      </div>
+      <div class="row small">
+        <div>Turn: <span id="turnLabel">Player 1</span></div>
+        <div style="margin-left:auto">Cell: <span id="cellLabel">1</span></div>
+      </div>
+      <div class="score">
+        <div class="box"><div>Player 1</div><div id="p1score">0</div></div>
+        <div class="box"><div>Player 2</div><div id="p2score">0</div></div>
+      </div>
+      <div class="small" style="margin-top:8px">Rules: Land on ladder → gain <span class="highlight">fire points</span> and climb. Land on snake → lose points and slide down.</div>
+    </div>
+
+    <div class="card">
+      <h4>Game Log</h4>
+      <div id="log" class="log"></div>
+    </div>
+
+  </div>
+</div>
+
+<script>
+/*
+  Core game logic.
+  - Board assumed 10x10, cells 1..100, serpentine numbering.
+  - Configure ladders and snakes below:
+    ladders: landing on from moves to to and grants positive points (fire points).
+    snakes: landing on from moves to to and applies negative points.
+*/
+const ladders = [
+  { from: 3, to: 22, points: 10 },
+  { from: 10, to: 29, points: 15 },
+  { from: 25, to: 46, points: 50 },
+  { from: 50, to: 69, points: 20 },
+  { from: 59, to: 98, points: 25 },
+  { from: 64, to: 85, points: 15 },
+];
+const snakes = [
+  { from: 28, to: 9, points: -25 },
+  { from: 42, to: 16, points: -15 },
+  { from: 48, to: 15, points: -10 },
+  { from: 66, to: 58, points: -30 },
+  { from: 92, to: 72, points: -10 },
+  { from: 94, to: 68, points: -10 },
+];
+
+const cellCount = 100;
+const grid = document.getElementById('grid');
+for(let i=0;i<100;i++){
+  const d = document.createElement('div'); d.className='cell'; grid.appendChild(d);
+}
+
+const token1 = document.getElementById('token1'), token2 = document.getElementById('token2');
+const diceEl = document.getElementById('dice'), rollBtn = document.getElementById('rollBtn'), resetBtn = document.getElementById('resetBtn');
+const logEl = document.getElementById('log'), turnLabel = document.getElementById('turnLabel'), cellLabel = document.getElementById('cellLabel');
+const p1scoreEl = document.getElementById('p1score'), p2scoreEl = document.getElementById('p2score');
+
+let players = [
+  { pos: 1, score: 0, el: token1, name: 'Player 1' },
+  { pos: 1, score: 0, el: token2, name: 'Player 2' }
+];
+let current = 0;
+let lastMoved = 0;
+let animating = false;
+let rolling = false;
+function log(text){
+  const p = document.createElement('div'); p.textContent = (new Date()).toLocaleTimeString() + ' — ' + text;
+  logEl.prepend(p);
+}
+
+function updateUI(){
+  turnLabel.textContent = players[current].name;
+  cellLabel.textContent = players[lastMoved].pos;
+  p1scoreEl.textContent = players[0].score;
+  p2scoreEl.textContent = players[1].score;
+}
+
+function rollDice(){
+  return new Promise(resolve => {
+    const die = Math.floor(Math.random() * 6) + 1;
+    let rollTime = 2000;
+    let interval = 100;
+    let startTime = Date.now();
+    function animate(){
+      if(Date.now() - startTime < rollTime){
+        diceEl.textContent = Math.floor(Math.random() * 6) + 1;
+        setTimeout(animate, interval);
+      } else {
+        diceEl.textContent = die;
+        resolve(die);
+      }
+    }
+    animate();
+  });
+}
+
+// compute (x,y) pixel for a cell number. Board uses serpentine numbering:
+//
+// Row 10 (top) -> numbers 100..91  (but we put 100 at top-left visually?)
+// We'll map cell 1 at bottom-left, cell 10 bottom-right, cell 11 above-right, etc.
+// This mapping follows common boards. Adjust if your board uses different convention.
+function cellToXY(cell){
+  const size = document.getElementById('board').clientWidth;
+  const cellSize = size / 10;
+  const n = cell - 1;
+  const rowFromBottom = Math.floor(n / 10); // 0..9
+  let col = n % 10;
+  // serpentine: even rows left to right, odd right to left
+  if(rowFromBottom % 2 === 1) col = 9 - col;
+  // coordinates from top-left
+  const x = (col + 0.5) * cellSize;
+  const y = size - ((rowFromBottom + 0.5) * cellSize);
+  return { x, y };
+}
+
+function placeToken(playerIdx){
+  const p = players[playerIdx];
+  const xy = cellToXY(p.pos);
+  const el = p.el;
+  el.style.left = xy.x + 'px';
+  el.style.top = xy.y + 'px';
+  el.textContent = playerIdx + 1;
+}
+
+function movePlayerBySteps(playerIdx, steps){
+  return new Promise(resolve => {
+    animating = true;
+    const start = players[playerIdx].pos;
+    let step = 0;
+    function moveStep(){
+      step++;
+      let newPos = start + step;
+      if(newPos > cellCount) newPos = cellCount; // do not exceed
+      players[playerIdx].pos = newPos;
+      placeToken(playerIdx);
+      updateUI();
+      if(step < steps && players[playerIdx].pos < cellCount){
+        setTimeout(moveStep, 250);
+      } else {
+        animating = false;
+        resolve();
+      }
+    }
+    moveStep();
+  });
+}
+
+function findSpecial(cell, list){
+  return list.find(s => s.from === cell);
+}
+
+async function handleAfterMove(playerIdx){
+  const p = players[playerIdx];
+  // check ladder
+  const ladder = findSpecial(p.pos, ladders);
+  if(ladder){
+    log(`${p.name} hit a LADDER at ${ladder.from}! Climb to ${ladder.to} and gain ${ladder.points} fire points.`);
+    p.score += ladder.points;
+    players[playerIdx].pos = ladder.to;
+    placeToken(playerIdx);
+    updateUI();
+    // After moving due to ladder, check if player is on another snake or ladder recursively
+    await handleAfterMove(playerIdx);
+    return;
+  }
+  // check snake
+  const snake = findSpecial(p.pos, snakes);
+  if(snake){
+    log(`${p.name} bitten by SNAKE at ${snake.from}! Slide to ${snake.to} and lose ${Math.abs(snake.points)} points.`);
+    p.score += snake.points; // snake.points negative
+    if(p.score < 0) p.score = 0;
+    players[playerIdx].pos = snake.to;
+    placeToken(playerIdx);
+    updateUI();
+    // After moving due to snake, check if player is on another snake or ladder recursively
+    await handleAfterMove(playerIdx);
+    return;
+  }
+}
+
+rollBtn.addEventListener('click', async () => {
+  if(rolling || animating) return;
+  rolling = true;
+  const p = players[current];
+  const die = await rollDice();
+  rolling = false;
+  log(`${p.name} rolled a ${die}.`);
+  lastMoved = current;
+  await movePlayerBySteps(current, die);
+  await handleAfterMove(current);
+  updateUI();
+
+  // win?
+  if(players[current].pos >= cellCount){
+    log(`${players[current].name} reached cell ${cellCount} and WINS! Score: ${players[current].score}`);
+    alert(`${players[current].name} wins!`);
+    return;
+  }
+  // next player's turn
+  current = (current + 1) % players.length;
+  updateUI();
+});
+
+resetBtn.addEventListener('click', () => {
+  players.forEach(pl => { pl.pos = 1; pl.score = 0; });
+  current = 0;
+  diceEl.textContent = '—';
+  log('Game reset.');
+  updateUI();
+  placeToken(0);
+  placeToken(1);
+});
+
+// initial placement
+placeToken(0);
+placeToken(1);
+updateUI();
+log('Ready. Press "Roll Dice" to start.');
+</script>
+</body>
+</html>
